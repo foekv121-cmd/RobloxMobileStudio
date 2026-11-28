@@ -1397,6 +1397,9 @@ public final class InstanceApi {
         VarArgFunction varArgFunctionFnv;
         Intrinsics.checkNotNullParameter(inst, "inst");
         Intrinsics.checkNotNullParameter(key0, "key0");
+        if ("CoordinateFrame".equals(key0) && inst.isA("Camera")) {
+            return index(inst, "CFrame");
+        }
         String str = key0;
         boolean z = true;
         if ((str.length() > 0) && Character.isLowerCase(str.charAt(0))) {
@@ -1515,6 +1518,10 @@ public final class InstanceApi {
         Intrinsics.checkNotNullParameter(inst, "inst");
         Intrinsics.checkNotNullParameter(key, "key");
         Intrinsics.checkNotNullParameter(v, "v");
+        if ("CoordinateFrame".equals(key) && inst.isA("Camera")) {
+            newIndex(inst, "CFrame", v);
+            return;
+        }
         String strContentAlias = contentAlias(inst, key);
         String str = "";
         if (strContentAlias != null && (v.isstring() || v.isnil())) {

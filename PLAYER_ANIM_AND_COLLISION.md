@@ -59,3 +59,4 @@ KeyframeSequences/Animations named idle/walk/... directly in StarterPlayer > Sta
 ### v17 fixes
 - `Humanoid.Climbing` (and GettingUp, FallingDown, PlatformStanding, Swimming) now exist as events, so the stock Roblox `Animate` script no longer dies at its `Humanoid.Climbing:Connect(...)` line.
 - `BasePart.LocalTransparencyModifier` reads as `0` instead of nil (custom shift-lock scripts compare it with a number).
+- v18: `Camera.CoordinateFrame` (old name) now works as an alias of `Camera.CFrame`, read and write.
