@@ -55,3 +55,7 @@ A Folder/Model given to `SetPlayerAnimation` uses every KeyframeSequence/Animati
 From an .rbxm: import it, then either leave a `PlayerAnimations` folder in the place (picked up automatically), put the
 KeyframeSequences/Animations named idle/walk/... directly in StarterPlayer > StarterCharacterScripts, or use a normal Roblox
 `Animate` script (its StringValues idle/walk/run/... holding Animation objects now work). Sub-folders `R6` / `R15` pick the rig.
+
+### v17 fixes
+- `Humanoid.Climbing` (and GettingUp, FallingDown, PlatformStanding, Swimming) now exist as events, so the stock Roblox `Animate` script no longer dies at its `Humanoid.Climbing:Connect(...)` line.
+- `BasePart.LocalTransparencyModifier` reads as `0` instead of nil (custom shift-lock scripts compare it with a number).
