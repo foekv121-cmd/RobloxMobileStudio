@@ -249,8 +249,15 @@ public final class MainActivity extends AppCompatActivity implements MainActions
             com.goydevv.studrblx.plugins.PluginUi.onFilePicked(MainActivity.this, (Uri) obj);
         }
     });
+    private final ActivityResultLauncher<String> pluginSaveLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("application/octet-stream"), new ActivityResultCallback() {
+        @Override
+        public final void onActivityResult(Object obj) {
+            com.goydevv.studrblx.plugins.PluginUi.onSavePicked(MainActivity.this, (Uri) obj);
+        }
+    });
     {
         com.goydevv.studrblx.plugins.PluginUi.launcher = pluginPickLauncher;
+        com.goydevv.studrblx.plugins.PluginUi.saveLauncher = pluginSaveLauncher;
     }
     private final ActivityResultLauncher<String> createLauncher = registerForActivityResult(new ActivityResultContracts.CreateDocument("application/octet-stream"), new ActivityResultCallback() { // from class: com.goydevv.studrblx.MainActivity$$ExternalSyntheticLambda152
         @Override // androidx.activity.result.ActivityResultCallback
@@ -5908,9 +5915,30 @@ public final class MainActivity extends AppCompatActivity implements MainActions
                 return Unit.INSTANCE;
             }
         }));
+        quickItems.add(10, TuplesKt.to("Animator\u2026 (animate a model)", new Function0() {
+            @Override
+            public final Object invoke() {
+                com.goydevv.studrblx.ui.AnimatorUi.show(MainActivity.this, MainActivity.this.studio);
+                return Unit.INSTANCE;
+            }
+        }));
+        quickItems.add(11, TuplesKt.to("Gemini AI\u2026 (free chat helper)", new Function0() {
+            @Override
+            public final Object invoke() {
+                com.goydevv.studrblx.ui.GeminiUi.show(MainActivity.this, MainActivity.this.studio);
+                return Unit.INSTANCE;
+            }
+        }));
+        quickItems.add(12, TuplesKt.to("Collision\u2026 (model, player, groups)", new Function0() {
+            @Override
+            public final Object invoke() {
+                com.goydevv.studrblx.ui.CollisionUi.show(MainActivity.this, MainActivity.this.studio);
+                return Unit.INSTANCE;
+            }
+        }));
         try {
             com.goydevv.studrblx.plugins.NativePlugins.init(this, this.studio);
-            int pluginPos = 10;
+            int pluginPos = 13;
             for (final com.goydevv.studrblx.plugins.NativePlugins.Button pluginBtn : com.goydevv.studrblx.plugins.NativePlugins.buttons()) {
                 String pluginLabel = "\u25B8 " + (pluginBtn.icon.length() > 0 ? pluginBtn.icon + " " : "") + pluginBtn.text + "  (" + com.goydevv.studrblx.plugins.NativePlugins.pluginName(pluginBtn.pluginId) + ")";
                 quickItems.add(pluginPos++, TuplesKt.to(pluginLabel, new Function0() {

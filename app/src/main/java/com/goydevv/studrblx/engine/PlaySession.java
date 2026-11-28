@@ -161,6 +161,8 @@ public final class PlaySession implements TreeListener {
     private float renderFacing;
     private final IdentityHashMap<Instance, Pair<Instance, List<RigJoint>>> rigJoints;
     private final IdentityHashMap<Instance, AnimPlayer> rigPlayers;
+    /** Player animations set from Lua (Humanoid:SetPlayerAnimation); kept across respawns. */
+    private final java.util.HashMap<String, java.util.List<CustomAnims.Clip>> luaAnims = new java.util.HashMap<>();
     private final IdentityHashMap<Instance, CFrame> rigid;
     private final LuaRuntime rt;
     private Vector3 scriptMoveDir;
@@ -185,6 +187,7 @@ public final class PlaySession implements TreeListener {
         Intrinsics.checkNotNullParameter(dm, "dm");
         this.studio = studio;
         this.dm = dm;
+        Collide.loadFrom(dm);
         LuaRuntime luaRuntime = new LuaRuntime(this.studio, this.dm, true);
         luaRuntime.setPlay(this);
         this.rt = luaRuntime;
@@ -1522,7 +1525,9 @@ public final class PlaySession implements TreeListener {
         } else {
             z2 = false;
         }
-        this.animator = z2 ? new DefaultAnimate(this.isR15) : null;
+        java.util.Map<String, java.util.List<CustomAnims.Clip>> packAnims = CustomAnims.find(this.dm, this.isR15);
+        packAnims.putAll(this.luaAnims);
+        this.animator = z2 ? new DefaultAnimate(this.isR15, packAnims) : null;
         this.vel = Vector3.INSTANCE.getZERO();
         this.dead = false;
         this.emote = null;
@@ -2290,6 +2295,12 @@ public final class PlaySession implements TreeListener {
         private AnimPlayer.Track track;
         private boolean wantPlay;
         private float weight;
+        private String animName;
+        private boolean fallbackLogged;
+
+        public void setAnimName(String n) {
+            this.animName = n;
+        }
 
         public ScriptTrack(PlaySession this$0, Instance rig, Long id, AnimClip inline, LuaTable table) {
             Intrinsics.checkNotNullParameter(rig, "rig");
@@ -2382,10 +2393,20 @@ public final class PlaySession implements TreeListener {
                 return animClip;
             }
             Long l = this.id;
-            if (l == null) {
-                return null;
+            AnimClip fromId = l == null ? null : AnimLibrary.INSTANCE.get(l.longValue());
+            if (fromId != null) {
+                return fromId;
             }
-            return AnimLibrary.INSTANCE.get(l.longValue());
+            // No id, or Roblox won't let us download it (needs a login): use a KeyframeSequence from the place with the same name
+            if (l == null || AnimLibrary.INSTANCE.failed(l.longValue())) {
+                AnimClip local = this.this$0.localClipFor(this.animName);
+                if (local != null && !this.fallbackLogged) {
+                    this.fallbackLogged = true;
+                    com.goydevv.studrblx.core.OutputLog.INSTANCE.info("Animation \"" + this.animName + "\" couldn't be downloaded, so the KeyframeSequence named \"" + this.animName + "\" from your place is used instead.");
+                }
+                return local;
+            }
+            return null;
         }
 
         public final boolean isPlaying() {
@@ -2464,6 +2485,80 @@ public final class PlaySession implements TreeListener {
         }
     }
 
+    // KeyframeSequences found in the place, by lower-case name, built once per playtest (for animations that can't be downloaded)
+    private final java.util.Map<String, AnimClip> localClips = new java.util.HashMap<>();
+    private boolean localClipsBuilt;
+
+    final AnimClip localClipFor(String name) {
+        if (name == null || name.length() == 0) {
+            return null;
+        }
+        if (!this.localClipsBuilt) {
+            this.localClipsBuilt = true;
+            try {
+                for (Instance i : Instance.descendants$default(this.dm, null, 1, null)) {
+                    if ("KeyframeSequence".equals(i.getClassName())) {
+                        String key = i.getName().toLowerCase(java.util.Locale.ROOT);
+                        if (!this.localClips.containsKey(key)) {
+                            AnimClip c = AnimLibrary.INSTANCE.fromInstance(i);
+                            if (c != null) {
+                                this.localClips.put(key, c);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return this.localClips.get(name.toLowerCase(java.util.Locale.ROOT));
+    }
+
+    /** Lua: Humanoid:SetPlayerAnimation(state, KeyframeSequence | Animation | folder | assetId). */
+    public final boolean setPlayerAnimation(String state, Object src) {
+        String key = state == null ? "" : state.trim().toLowerCase(java.util.Locale.ROOT);
+        if (key.isEmpty()) {
+            return false;
+        }
+        java.util.List<CustomAnims.Clip> clips = CustomAnims.clipsFrom(src);
+        if (clips == null || clips.isEmpty()) {
+            return false;
+        }
+        this.luaAnims.put(key, clips);
+        if (this.animator != null) {
+            this.animator.setCustom(key, clips);
+        }
+        return true;
+    }
+
+    /** Lua: Humanoid:LoadPlayerAnimations(pack). Reads a PlayerAnimations / Animate style pack (e.g. from an rbxm). */
+    public final int loadPlayerPack(Instance pack) {
+        java.util.Map<String, java.util.List<CustomAnims.Clip>> m = CustomAnims.findIn(pack, this.isR15);
+        int n = 0;
+        for (java.util.Map.Entry<String, java.util.List<CustomAnims.Clip>> e : m.entrySet()) {
+            if (e.getValue() != null && !e.getValue().isEmpty()) {
+                this.luaAnims.put(e.getKey(), e.getValue());
+                if (this.animator != null) {
+                    this.animator.setCustom(e.getKey(), e.getValue());
+                }
+                n++;
+            }
+        }
+        return n;
+    }
+
+    /** Lua: Humanoid:ClearPlayerAnimations([state]) goes back to the place's pack / Roblox defaults. */
+    public final void clearPlayerAnimations(String state) {
+        String key = state == null ? null : state.trim().toLowerCase(java.util.Locale.ROOT);
+        if (key == null || key.isEmpty()) {
+            this.luaAnims.clear();
+        } else {
+            this.luaAnims.remove(key);
+        }
+        if (this.animator != null) {
+            this.animator.clearCustom(key == null || key.isEmpty() ? null : key, CustomAnims.find(this.dm, this.isR15));
+        }
+    }
+
     public final ScriptTrack loadTrack(Instance owner, Instance anim, LuaTable table) {
         AnimClip inline;
         Iterable iterableDescendants$default;
@@ -2493,15 +2588,14 @@ public final class PlaySession implements TreeListener {
             }
         }
         Long id = AssetFetcher.INSTANCE.idOf(anim != null ? anim.get("AnimationId") : null);
-        if (inline == null && id == null) {
+        if (inline == null && id == null && (anim == null || localClipFor(anim.getName()) == null)) {
             return null;
         }
-        if (inline == null) {
-            AnimLibrary animLibrary = AnimLibrary.INSTANCE;
-            Intrinsics.checkNotNull(id);
-            animLibrary.get(id.longValue());
+        if (inline == null && id != null) {
+            AnimLibrary.INSTANCE.get(id.longValue());
         }
         ScriptTrack scriptTrack = new ScriptTrack(this, rig, id, inline, table);
+        scriptTrack.setAnimName(anim != null ? anim.getName() : null);
         this.scriptTracks.add(scriptTrack);
         return scriptTrack;
     }
@@ -2660,7 +2754,47 @@ public final class PlaySession implements TreeListener {
         st.setTrack(t);
     }
 
+    // ---- animation level of detail: rigs far from the player are re-posed less often (their time still advances) ----
+    private final IdentityHashMap<Instance, Integer> animLod = new IdentityHashMap<>();
+    private Vector3 lodOrigin;
+    private int lodStamp = -1;
+    private int lodFrame;
+
+    private final boolean poseDue(Instance rig) {
+        Pair<Instance, List<RigJoint>> built = this.rigJoints.get(rig);
+        if (built == null) {
+            return true;
+        }
+        if (this.lodStamp != this.lodFrame) {
+            this.lodStamp = this.lodFrame;
+            this.lodOrigin = null;
+            Instance me = this.character;
+            Instance hrp = me == null ? null : me.findFirstChild("HumanoidRootPart", false);
+            if (hrp != null) {
+                this.lodOrigin = PartData.INSTANCE.cframe(hrp).getPosition();
+            }
+        }
+        Vector3 o = this.lodOrigin;
+        if (o == null) {
+            return true;
+        }
+        Vector3 rp = PartData.INSTANCE.cframe(built.getFirst()).getPosition();
+        float dx = rp.getX() - o.getX();
+        float dy = rp.getY() - o.getY();
+        float dz = rp.getZ() - o.getZ();
+        float d2 = dx * dx + dy * dy + dz * dz;
+        int every = d2 < 4900.0f ? 1 : d2 < 22500.0f ? 2 : d2 < 90000.0f ? 4 : 8;
+        if (every == 1) {
+            return true;
+        }
+        Integer last = this.animLod.get(rig);
+        int n = last == null ? 0 : last.intValue() + 1;
+        this.animLod.put(rig, Integer.valueOf(n));
+        return n % every == 0;
+    }
+
     private final void stepScriptTracks(float dt) {
+        this.lodFrame++;
         try {
         if (this.scriptTracks.isEmpty() && this.rigPlayers.isEmpty()) {
             return;
@@ -2713,7 +2847,9 @@ public final class PlaySession implements TreeListener {
                 if (rig != this.character && !p.getTracks().isEmpty()) {
                     Intrinsics.checkNotNull(rig);
                     Intrinsics.checkNotNull(p);
-                    poseRig(rig, p);
+                    if (poseDue(rig)) {
+                        poseRig(rig, p);
+                    }
                 }
                 if (p.getTracks().isEmpty() && rig != this.character) {
                     it2.remove();
@@ -3412,7 +3548,7 @@ public final class PlaySession implements TreeListener {
                     Vector3 push2 = push;
                     for (Object _sObj : query$default(this, a0, a1, false, 4, null)) {
                         Instance s = (Instance) _sObj;
-                        if (!Intrinsics.areEqual(s.get("CanCollide"), Boolean.valueOf(z)) && !isCharacterPart(s) && (pairContact = Geometry.INSTANCE.contact(shape, a0, a1, s)) != null && (m = pairContact.getFirst()) != null && m.getMagnitude() > push2.getMagnitude()) {
+                        if (Collide.partsHit(p, s) && !isCharacterPart(s) && (pairContact = Geometry.INSTANCE.contact(shape, a0, a1, s)) != null && (m = pairContact.getFirst()) != null && m.getMagnitude() > push2.getMagnitude()) {
                             push2 = m;
                         }
                     }
@@ -3452,7 +3588,7 @@ public final class PlaySession implements TreeListener {
             Instance instance = (Instance) obj;
             boolean z = false;
             Iterable iterable = iterableQuery$default;
-            if (!Intrinsics.areEqual(instance.get("CanCollide"), (Object) false) && !isCharacterPart(instance)) {
+            if (playerSolid(instance)) {
                 z = true;
             }
             if (z) {
@@ -4136,7 +4272,7 @@ public final class PlaySession implements TreeListener {
             Vector3 probeHi = new Vector3(this.pos.getX() + this.charHalfXZ, rayStartY + 0.1f, this.pos.getZ() + this.charHalfXZ);
             List<Instance> floorCands = new ArrayList<>();
             for (Instance fc : query(probeLo, probeHi, true)) {
-                if (!isCharacterPart(fc) && !Intrinsics.areEqual(fc.get("CanCollide"), Boolean.FALSE)) {
+                if (playerSolid(fc)) {
                     floorCands.add(fc);
                 }
             }
@@ -4239,7 +4375,7 @@ public final class PlaySession implements TreeListener {
             Vector3 initH = initBox.component2();
             boolean resolvedAny = false;
             for (Instance next : query(initC.minus(initH), initC.plus(initH), true)) {
-                if (Intrinsics.areEqual(next.get("CanCollide"), Boolean.FALSE) || isCharacterPart(next)) {
+                if (!playerSolid(next)) {
                     continue;
                 }
                 Pair<Vector3, Vector3> curBox = charBox();
@@ -4311,7 +4447,7 @@ public final class PlaySession implements TreeListener {
                         boolean blockedAbove = false;
                         ConvexShape stepShape = Geometry.INSTANCE.aabbShape(stepC, curH);
                         for (Instance ov : query(stepC.minus(curH), stepC.plus(curH), true)) {
-                            if (ov != next && !isCharacterPart(ov) && !Intrinsics.areEqual(ov.get("CanCollide"), Boolean.FALSE)) {
+                            if (ov != next && playerSolid(ov)) {
                                 Pair<Vector3, Float> oc = Geometry.INSTANCE.contact(stepShape, stepC.minus(curH), stepC.plus(curH), ov);
                                 if (oc != null && oc.getFirst().getMagnitude() > 0.08f) {
                                     blockedAbove = true;
@@ -4347,6 +4483,11 @@ public final class PlaySession implements TreeListener {
     }
 
     /* JADX INFO: Access modifiers changed from: private */
+    /** A part the player's character can stand on or bump into (CanCollide, model-level off, collision groups, noclip). */
+    private final boolean playerSolid(Instance p) {
+        return !isCharacterPart(p) && Collide.playerHits(this.character, p);
+    }
+
     public final boolean isCharacterPart(Instance p) {
         Instance ch = this.character;
         if (ch == null) {
@@ -6628,7 +6769,7 @@ public final class PlaySession implements TreeListener {
                                 try {
                                     Pair<Vector3, Vector3> pairPartAabb = Geometry.INSTANCE.partAabb(next);
                                     arrayList.add(pairPartAabb);
-                                    if (!Intrinsics.areEqual(next.get("CanCollide"), Boolean.valueOf(z4))) {
+                                    if (Collide.partOn(next)) {
                                         ArrayList arrayList2 = arrayList;
                                         Vector3 vector6 = new Vector3(Math.min(vector5.getX(), pairPartAabb.getFirst().getX()), Math.min(vector5.getY(), pairPartAabb.getFirst().getY()), Math.min(vector5.getZ(), pairPartAabb.getFirst().getZ()));
                                         vector3UnaryMinus = new Vector3(Math.max(vector3UnaryMinus.getX(), pairPartAabb.getSecond().getX()), Math.max(vector3UnaryMinus.getY(), pairPartAabb.getSecond().getY()), Math.max(vector3UnaryMinus.getZ(), pairPartAabb.getSecond().getZ()));
@@ -6659,7 +6800,7 @@ public final class PlaySession implements TreeListener {
                                 for (Object obj2 : listQuery$default) {
                                     List list = listQuery$default;
                                     int i2 = i;
-                                    if (!Intrinsics.areEqual(((Instance) obj2).get("CanCollide"), Boolean.valueOf(z5))) {
+                                    if (Collide.partOn((Instance) obj2)) {
                                         arrayList4.add(obj2);
                                     }
                                     i = i2;

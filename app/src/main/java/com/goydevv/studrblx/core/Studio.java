@@ -1692,6 +1692,90 @@ public final class Studio {
         studio.insertDocument(rbxDocument, instance);
     }
 
+    private static boolean isScreenLayer(Instance i) {
+        return i.isA("LayerCollector") && !"BillboardGui".equals(i.getClassName()) && !"SurfaceGui".equals(i.getClassName());
+    }
+
+    /** A Folder or Model that holds ScreenGuis and no parts at all. */
+    private boolean isGuiPack(Instance root) {
+        String cn = root.getClassName();
+        if (!("Folder".equals(cn) || "Model".equals(cn)) || root.getChildren().isEmpty()) {
+            return false;
+        }
+        boolean gui = false;
+        for (Instance d : Instance.descendants$default(root, null, 1, null)) {
+            if (d.isA("BasePart")) {
+                return false;
+            }
+            if (isScreenLayer(d) || d.isA("GuiObject")) {
+                gui = true;
+            }
+        }
+        return gui;
+    }
+
+    private void unpackGuiPack(Instance root, ArrayList inserted) {
+        Instance starterGui = getModel().getService("StarterGui");
+        int screens = 0;
+        for (Instance d : new ArrayList<>(Instance.descendants$default(root, null, 1, null))) {
+            if (!isScreenLayer(d)) {
+                continue;
+            }
+            boolean nested = false;
+            for (Instance p = d.getParent(); p != null; p = p.getParent()) {
+                if (p.isA("LayerCollector")) {
+                    nested = true;
+                    break;
+                }
+            }
+            if (!nested) {
+                reparent(d, starterGui);
+                inserted.add(d);
+                screens++;
+            }
+        }
+        // loose buttons / frames / labels (not inside any ScreenGui) never show from Workspace: wrap them in a ScreenGui
+        List<Instance> loose = new ArrayList<>();
+        for (Instance d : new ArrayList<>(Instance.descendants$default(root, null, 1, null))) {
+            if (!d.isA("GuiObject")) {
+                continue;
+            }
+            boolean inside = false;
+            for (Instance p = d.getParent(); p != null && p != root; p = p.getParent()) {
+                if (p.isA("GuiObject") || p.isA("LayerCollector")) {
+                    inside = true;
+                    break;
+                }
+            }
+            if (!inside) {
+                loose.add(d);
+            }
+        }
+        if (!loose.isEmpty()) {
+            Instance wrapper = InstanceFactory.INSTANCE.create("ScreenGui");
+            wrapper.setName(root.getName());
+            reparent(wrapper, starterGui);
+            inserted.add(wrapper);
+            for (Instance g : loose) {
+                reparent(g, wrapper);
+            }
+        }
+        OutputLog.INSTANCE.info("UI kit \"" + root.getName() + "\": moved " + screens + " ScreenGui(s) to StarterGui"
+                + (loose.isEmpty() ? "" : " and put " + loose.size() + " loose UI object(s) into a new ScreenGui named \"" + root.getName() + "\"") + ".");
+        boolean leftover = false;
+        for (Instance d : Instance.descendants$default(root, null, 1, null)) {
+            if (!"Folder".equals(d.getClassName())) {
+                leftover = true;
+                break;
+            }
+        }
+        if (leftover) {
+            // whatever is left (scripts, values) is kept, in Workspace as before
+            reparent(root, getModel().getWorkspace());
+            inserted.add(root);
+        }
+    }
+
     public final void insertDocument(RbxDocument doc, Instance parent) {
         Instance service;
         Object obj;
@@ -1727,6 +1811,11 @@ public final class Studio {
                             hasTerrain = true;
                         }
                     }
+                    continue;
+                }
+                if (parent == null && isGuiPack(next)) {
+                    // a Folder/Model holding only ScreenGuis (a UI kit): a ScreenGui only shows from StarterGui, so move each one there
+                    unpackGuiPack(next, inserted);
                     continue;
                 }
                 if (parent == null) {
